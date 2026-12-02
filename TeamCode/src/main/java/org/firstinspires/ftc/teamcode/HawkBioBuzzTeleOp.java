@@ -4,28 +4,28 @@ import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
+import com.qualcomm.robotcore.hardware.Gamepad;
 
 @TeleOp(name = "Hawk BIOBUZZ - 2 Driver", group = "Hawk")
 public class HawkBioBuzzTeleOp extends LinearOpMode {
     private static final double DRIVE_DEADZONE = 0.10;
+    private static final double DPAD_POWER = 1.0;
     private static final double TRIGGER_DEADZONE = 0.05;
-    // Starting value for a separate DC motor driving the ramp rollers.
-    private static final double ROLLER_POWER = 0.35;
+    private static final double ROLLER_POWER = 1.0;
 
     @Override
     public void runOpMode() {
-        DcMotor frontLeft = hardwareMap.get(DcMotor.class, "frontLeft");    // Port 0
-        DcMotor backLeft = hardwareMap.get(DcMotor.class, "backLeft");      // Port 1
-        DcMotor backRight = hardwareMap.get(DcMotor.class, "backRight");    // Port 2
-        DcMotor frontRight = hardwareMap.get(DcMotor.class, "frontRight");  // Port 3
-        DcMotor leftShooter = hardwareMap.get(DcMotor.class, "outTake1");
-        DcMotor rightShooter = hardwareMap.get(DcMotor.class, "outTake2");
-        DcMotor rollers = hardwareMap.get(DcMotor.class, "rollers");
+        // The active robot configuration maps these names to the motor ports.
+        DcMotor backRight = hardwareMap.get(DcMotor.class, "backRight");   // Control Hub 0
+        DcMotor frontRight = hardwareMap.get(DcMotor.class, "frontRight"); // Control Hub 1
+        DcMotor rollers = hardwareMap.get(DcMotor.class, "rollers");       // Expansion Hub 0
+        DcMotor shooter = hardwareMap.get(DcMotor.class, "outTake1");      // Expansion Hub 1
+        DcMotor frontLeft = hardwareMap.get(DcMotor.class, "frontLeft");   // Expansion Hub 2
+        DcMotor backLeft = hardwareMap.get(DcMotor.class, "backLeft");     // Expansion Hub 3
 
         DcMotor[] driveMotors = {frontLeft, backLeft, backRight, frontRight};
-        DcMotor[] shooterMotors = {leftShooter, rightShooter};
-        frontLeft.setDirection(DcMotorSimple.Direction.FORWARD);
-        backLeft.setDirection(DcMotorSimple.Direction.REVERSE);
+        frontLeft.setDirection(DcMotorSimple.Direction.REVERSE);
+        backLeft.setDirection(DcMotorSimple.Direction.FORWARD);
         backRight.setDirection(DcMotorSimple.Direction.REVERSE);
         frontRight.setDirection(DcMotorSimple.Direction.FORWARD);
 
@@ -35,35 +35,38 @@ public class HawkBioBuzzTeleOp extends LinearOpMode {
             motor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
         }
 
-        // Assumes mirrored shooters. On both sides, the contact surface
-        // should carry a piece toward its hood exit.
-        leftShooter.setDirection(DcMotorSimple.Direction.FORWARD);
-        rightShooter.setDirection(DcMotorSimple.Direction.REVERSE);
-        for (DcMotor motor : shooterMotors) {
-            motor.setPower(0);
-            motor.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
-            motor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
-        }
+        shooter.setPower(0);
+        shooter.setDirection(DcMotorSimple.Direction.FORWARD);
+        shooter.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+        shooter.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
 
         rollers.setPower(0);
-        rollers.setDirection(DcMotorSimple.Direction.FORWARD);
+        rollers.setDirection(DcMotorSimple.Direction.REVERSE);
         rollers.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
         rollers.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
 
-        telemetry.addLine("Driver 1: left stick drives/strafes, right stick turns");
-        telemetry.addLine("Driver 2: RT runs both shooters; B pauses rollers; A resumes");
+        telemetry.addLine("Either pad: left stick drives/strafes, right stick turns, D-pad drives at full power");
+        telemetry.addLine("Either pad: RT runs the shooter and pauses rollers, B pauses rollers, A resumes");
         telemetry.update();
         waitForStart();
 
         boolean rollersEnabled = true;
         try {
             while (opModeIsActive()) {
-                double rawDrive = -gamepad1.left_stick_y;
-                double rawStrafe = gamepad1.left_stick_x;
-                double rawTurn = gamepad1.right_stick_x;
+                // Give one driver the full drivetrain for this loop. Mechanisms are independent.
+                Gamepad driver = hasDriveInput(gamepad1) ? gamepad1 : gamepad2;
+                double rawDrive = -driver.left_stick_y;
+                double rawStrafe = driver.left_stick_x;
+                double rawTurn = driver.right_stick_x;
                 double drive = applyDriveDeadzone(rawDrive);
                 double strafe = applyDriveDeadzone(rawStrafe);
                 double turn = applyDriveDeadzone(rawTurn);
+                if (drive == 0.0 && strafe == 0.0) {
+                    if (driver.dpad_up) drive += DPAD_POWER;
+                    if (driver.dpad_down) drive -= DPAD_POWER;
+                    if (driver.dpad_right) strafe += DPAD_POWER;
+                    if (driver.dpad_left) strafe -= DPAD_POWER;
+                }
 
                 double frontLeftPower = drive + strafe + turn;
                 double backLeftPower = drive - strafe + turn;
@@ -78,23 +81,22 @@ public class HawkBioBuzzTeleOp extends LinearOpMode {
                 frontRight.setPower(frontRightPower / maxPower);
                 backRight.setPower(backRightPower / maxPower);
 
-                if (gamepad2.b) {
+                if (gamepad1.b || gamepad2.b) {
                     rollersEnabled = false;
-                } else if (gamepad2.a) {
+                } else if (gamepad1.a || gamepad2.a) {
                     rollersEnabled = true;
                 }
 
-                double trigger = gamepad2.right_trigger;
+                double trigger = Math.max(gamepad1.right_trigger, gamepad2.right_trigger);
                 boolean shooting = trigger > TRIGGER_DEADZONE;
                 double shooterPower = shooting ? trigger : 0.0;
                 double rollerPower = rollersEnabled && !shooting ? ROLLER_POWER : 0.0;
                 rollers.setPower(rollerPower);
-                leftShooter.setPower(shooterPower);
-                rightShooter.setPower(shooterPower);
+                shooter.setPower(shooterPower);
 
                 telemetry.addData("Raw sticks", "drive %.3f | strafe %.3f | turn %.3f",
                         rawDrive, rawStrafe, rawTurn);
-                telemetry.addData("After deadzone", "drive %.3f | strafe %.3f | turn %.3f",
+                telemetry.addData("Drive controls", "drive %.3f | strafe %.3f | turn %.3f",
                         drive, strafe, turn);
                 telemetry.addData("Roller power", "%.2f", rollerPower);
                 telemetry.addData("Shooter power", "%.2f", shooterPower);
@@ -105,12 +107,18 @@ public class HawkBioBuzzTeleOp extends LinearOpMode {
                 motor.setPower(0);
             }
             rollers.setPower(0);
-            leftShooter.setPower(0);
-            rightShooter.setPower(0);
+            shooter.setPower(0);
         }
-    } // End of runOpMode()
+    }
+
+    private boolean hasDriveInput(Gamepad pad) {
+        return applyDriveDeadzone(pad.left_stick_y) != 0.0
+                || applyDriveDeadzone(pad.left_stick_x) != 0.0
+                || applyDriveDeadzone(pad.right_stick_x) != 0.0
+                || pad.dpad_up || pad.dpad_down || pad.dpad_left || pad.dpad_right;
+    }
 
     private double applyDriveDeadzone(double input) {
         return Math.abs(input) <= DRIVE_DEADZONE ? 0.0 : input;
     }
-} // End of HawkBioBuzzTeleOp
+}
