@@ -11,9 +11,9 @@ public class HawkBioBuzzTeleOp extends LinearOpMode {
     private static final double DRIVE_DEADZONE = 0.10;
     private static final double DPAD_POWER = 1.0;
     private static final double TRIGGER_DEADZONE = 0.05;
+    private static final double SHOOTER_REVERSE_POWER = -0.35;
     private static final double ROLLER_POWER = 1.0;
-    // Below full power so a ball pinned against an idle shooter doesn't hard-stall the Core Hex.
-    private static final double TRANSFER_POWER = 1;
+    private static final double TRANSFER_POWER = 1.0;
 
     @Override
     public void runOpMode() {
@@ -54,10 +54,10 @@ public class HawkBioBuzzTeleOp extends LinearOpMode {
         transfer1.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
 
         telemetry.addLine("Either pad: left stick drives/strafes, right stick turns, D-pad drives at full power");
-        telemetry.addLine("Either pad: RT runs the shooter and pauses rollers, B pauses rollers + transfer, A resumes");
+        telemetry.addLine("Either pad: hold X or Y to reverse rollers, transfer and shooter to eject nectar");
+        telemetry.addLine("RT shoots forward. B pauses rollers and transfer, A resumes");
         telemetry.update();
         waitForStart();
-
         boolean rollersEnabled = true;
         try {
             while (opModeIsActive()) {
@@ -89,7 +89,8 @@ public class HawkBioBuzzTeleOp extends LinearOpMode {
                 frontRight.setPower(frontRightPower / maxPower);
                 backRight.setPower(backRightPower / maxPower);
 
-                if (gamepad1.b || gamepad2.b) {
+                boolean pauseFeed = gamepad1.b || gamepad2.b;
+                if (pauseFeed) {
                     rollersEnabled = false;
                 } else if (gamepad1.a || gamepad2.a) {
                     rollersEnabled = true;
@@ -98,9 +99,14 @@ public class HawkBioBuzzTeleOp extends LinearOpMode {
                 double trigger = Math.max(gamepad1.right_trigger, gamepad2.right_trigger);
                 boolean shooting = trigger > TRIGGER_DEADZONE;
                 double shooterPower = shooting ? trigger : 0.0;
-                // Allow intake (rollers) and outtake (shooter) to run at the same time
                 double rollerPower = rollersEnabled ? ROLLER_POWER : 0.0;
                 double transferPower = rollersEnabled ? TRANSFER_POWER : 0.0;
+                boolean ejecting = gamepad1.x || gamepad1.y || gamepad2.x || gamepad2.y;
+                if (ejecting) {
+                    rollerPower = pauseFeed ? 0.0 : -ROLLER_POWER;
+                    transferPower = pauseFeed ? 0.0 : -TRANSFER_POWER;
+                    shooterPower = SHOOTER_REVERSE_POWER;
+                }
                 rollers.setPower(rollerPower);
                 transfer1.setPower(transferPower);
                 shooter.setPower(shooterPower);
@@ -123,7 +129,6 @@ public class HawkBioBuzzTeleOp extends LinearOpMode {
             shooter.setPower(0);
         }
     }
-
     private boolean hasDriveInput(Gamepad pad) {
         return applyDriveDeadzone(pad.left_stick_y) != 0.0
                 || applyDriveDeadzone(pad.left_stick_x) != 0.0

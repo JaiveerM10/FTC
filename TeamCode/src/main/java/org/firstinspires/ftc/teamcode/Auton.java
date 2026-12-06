@@ -11,10 +11,11 @@ import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 
 @Autonomous(name = "Auton", group = "Hawk")
 public class Auton extends LinearOpMode {
-    private static final double WHEEL_DIAMETER_CM = 9.0;
-    // External gearing only. The configured motor type already includes its gearbox.
-    private static final double MOTOR_REVS_PER_WHEEL_REV = 1.0;
-    // Calibrate on Hawk: roller MOTOR output turns needed to advance exactly one POLLEN.
+    // Route settings. Change these to move more or less.
+    private static final double FORWARD_SECONDS = 0.5;
+    private static final double STRAFE_RIGHT_SECONDS = 1;
+    private static final double MOVE_POWER = 0.30;
+
     private static final double FEED_REVS_PER_POLLEN = 0.50;
     private static final double SHOOTER_POWER = 0.65;
     private static final double ROLLER_POWER = 0.35;
@@ -37,13 +38,13 @@ public class Auton extends LinearOpMode {
         wheels = new DcMotor[]{frontLeft, backLeft, backRight, frontRight};
 
         try {
-            frontLeft.setDirection(DcMotorSimple.Direction.FORWARD);
-            backLeft.setDirection(DcMotorSimple.Direction.REVERSE);
+            frontLeft.setDirection(DcMotorSimple.Direction.REVERSE);
+            backLeft.setDirection(DcMotorSimple.Direction.FORWARD);
             backRight.setDirection(DcMotorSimple.Direction.REVERSE);
             frontRight.setDirection(DcMotorSimple.Direction.FORWARD);
             for (DcMotor wheel : wheels) {
                 wheel.setPower(0);
-                wheel.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+                wheel.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
                 wheel.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
             }
             rollers.setPower(0);
@@ -70,7 +71,10 @@ public class Auton extends LinearOpMode {
             matchClock.reset();
             imu.resetYaw();
 
-            if (driveForwardCm(10) && shootThreePollen() && finishRoute()) {
+            // Move forward a little, then strafe right a little.
+            if (driveForwardTimed(FORWARD_SECONDS)
+                    && strafeRightTimed(STRAFE_RIGHT_SECONDS)
+                    && finishRoute()) {
                 report("Route complete");
             }
         } finally {
@@ -81,40 +85,42 @@ public class Auton extends LinearOpMode {
     }
 
     protected boolean finishRoute() {
-        return turnDegrees(90) && driveForwardCm(15) && turnDegrees(-90);
+        return true;
     }
 
-    protected final boolean driveForwardCm(double cm) {
+    // Same wheel pattern as the TeleOp: drive = all four wheels positive.
+    protected final boolean driveForwardTimed(double seconds) {
         if (!running()) return false;
-        report("Forward " + cm + " cm");
-        double wheelRevs = cm / (Math.PI * WHEEL_DIAMETER_CM);
-        for (DcMotor wheel : wheels) {
-            int ticks = (int) Math.round(wheelRevs * MOTOR_REVS_PER_WHEEL_REV
-                    * wheel.getMotorType().getTicksPerRev());
-            wheel.setTargetPosition(wheel.getCurrentPosition() + ticks);
-            wheel.setMode(DcMotor.RunMode.RUN_TO_POSITION);
-        }
-        double power = cm <= 20 ? 0.30 : 0.55;
-        for (DcMotor wheel : wheels) wheel.setPower(power);
-        ElapsedTime timer = new ElapsedTime();
-        double timeout = 1.5 + cm / 22.0;
-        while (running() && timer.seconds() < timeout) {
-            if (!frontLeft.isBusy() && !backLeft.isBusy()
-                    && !backRight.isBusy() && !frontRight.isBusy()) {
-                stopWheels();
-                return true;
-            }
-            idle();
-        }
+        report("Forward for " + seconds + " s");
+        setWheelPowers(MOVE_POWER, MOVE_POWER, MOVE_POWER, MOVE_POWER);
+        boolean ok = waitSeconds(seconds);
         stopWheels();
-        return failed("Drive stopped before reaching " + cm + " cm");
+        return ok;
     }
 
-    // Positive is a left turn measured from the heading at the start of this leg.
+    // Same wheel pattern as the TeleOp: positive strafe goes right.
+    // frontLeft and backRight positive, backLeft and frontRight negative.
+    protected final boolean strafeRightTimed(double seconds) {
+        if (!running()) return false;
+        report("Strafe right for " + seconds + " s");
+        setWheelPowers(MOVE_POWER, -MOVE_POWER, MOVE_POWER, -MOVE_POWER);
+        boolean ok = waitSeconds(seconds);
+        stopWheels();
+        return ok;
+    }
+
+    // Order: frontLeft, backLeft, backRight, frontRight.
+    private void setWheelPowers(double fl, double bl, double br, double fr) {
+        frontLeft.setPower(fl);
+        backLeft.setPower(bl);
+        backRight.setPower(br);
+        frontRight.setPower(fr);
+    }
+
+    // Positive is a left turn, negative is a right turn, measured from the heading at the start of this leg.
     protected final boolean turnDegrees(double degrees) {
         if (!running()) return false;
-        report("Turn " + degrees + " degrees (+ left)");
-        for (DcMotor wheel : wheels) wheel.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+        report("Turn " + degrees + " degrees (+ left, - right)");
         double target = yawDegrees() + degrees;
         ElapsedTime timer = new ElapsedTime();
         ElapsedTime settled = new ElapsedTime();
@@ -128,10 +134,7 @@ public class Auton extends LinearOpMode {
                 settled.reset();
                 double magnitude = Math.min(0.40, Math.max(0.12, Math.abs(error) * 0.012));
                 double turn = Math.copySign(magnitude, error);
-                frontLeft.setPower(-turn);
-                backLeft.setPower(-turn);
-                backRight.setPower(turn);
-                frontRight.setPower(turn);
+                setWheelPowers(-turn, -turn, turn, turn);
             }
             idle();
         }
@@ -159,7 +162,6 @@ public class Auton extends LinearOpMode {
                 }
                 rollers.setPower(0);
                 if (!running()) return false;
-                // Keep the shooter running as each piece clears, including the last.
                 if (!waitSeconds(0.35)) return false;
             }
             return true;
@@ -184,7 +186,7 @@ public class Auton extends LinearOpMode {
     }
 
     private void stopWheels() {
-        for (DcMotor wheel : wheels) wheel.setPower(0);
+        setWheelPowers(0, 0, 0, 0);
     }
 
     private void report(String message) {
